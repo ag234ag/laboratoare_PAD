@@ -7,6 +7,9 @@ metadata:
 data:
   default.conf: |
     resolver kube-dns.kube-system.svc.cluster.local valid=10s ipv6=off;
+    # Cheia API (64 de caractere hex) nu încape în bucket-ul implicit al map-urilor,
+    # egal cu cache line-ul CPU-ului (64 de octeți pe multe procesoare x86): Nginx nu pornește.
+    map_hash_bucket_size 128;
     map $http_x_data_house $api_upstream {
       default "";
     {{- range .Values.dataHouses }}

@@ -93,6 +93,7 @@ jobs:
           kubectl describe pods -n laborator | tail -100
           for d in api-house-1 api-house-2 sync-service gateway; do
             echo "--- $d"; kubectl logs -n laborator deployment/$d --tail=50 || true
+            echo "--- $d (previous container, if it crashed)"; kubectl logs -n laborator deployment/$d --previous --tail=50 2>/dev/null || true
           done
 
   deploy:
