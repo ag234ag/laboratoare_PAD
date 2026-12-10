@@ -547,10 +547,10 @@ uv run python demo.py
 
 `LAB_API_KEY` este aceeași cheie ca la instalarea chart-ului Helm (secțiunea 2) sau ca secretul GitHub Actions din secțiunea CI/CD. Fișierul `.env` nu intră în Git.
 
-Înregistrare în Claude Code (adaptează căile):
+Înregistrare în Claude Code, din Git Bash (în PowerShell separatorul `--` nu ajunge la CLI; adaptează căile):
 
-```powershell
-claude mcp add books-api --scope local -- uv run --project <cale>\mcp-server python <cale>\mcp-server\server.py
+```bash
+claude mcp add books-api --scope local -- uv run --project <cale>/mcp-server python <cale>/mcp-server/server.py
 ```
 
 `demo.py` pornește serverul ca subproces stdio și apelează tool-urile pe cloud: creează o carte în `house-1`, o citește din `house-2` (sincronizarea RabbitMQ), o modifică, o șterge și arată eroarea pentru un ID inexistent.

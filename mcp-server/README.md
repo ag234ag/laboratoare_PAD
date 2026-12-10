@@ -118,10 +118,14 @@ Rezultat observat la o rulare (o singură măsurătoare, de la un laptop către 
 
 ## 7. Înregistrare în Claude Code
 
-```powershell
-claude mcp add books-api --scope local -- uv run --project D:\utm\anu4\pad\laboratoare_PAD\mcp-server python D:\utm\anu4\pad\laboratoare_PAD\mcp-server\server.py
+Comanda se rulează din Git Bash. În PowerShell, separatorul `--` nu ajunge la CLI și apare eroarea `unknown option '--project'`.
+
+```bash
+claude mcp add books-api --scope local -- uv run --project D:/utm/anu4/pad/laboratoare_PAD/mcp-server python D:/utm/anu4/pad/laboratoare_PAD/mcp-server/server.py
 claude mcp list
 ```
+
+`--scope local` păstrează înregistrarea doar pentru acest proiect și pentru utilizatorul curent (în `~/.claude.json`), fără să modifice repo-ul. Rezultat așteptat la `claude mcp list`: `books-api: ... - ✔ Connected`.
 
 După înregistrare, tool-urile apar ca `mcp__books-api__list_books` etc. într-o sesiune nouă sau după `/mcp` (reconectare). Serverul citește singur `mcp-server/.env`, deci cheia nu apare în configurația Claude Code.
 
