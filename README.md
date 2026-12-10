@@ -347,6 +347,17 @@ Infrastructura din `infra/` (Terraform) creează un VPC, un cluster EKS cu 2 nod
 
 Ai nevoie de `terraform`, AWS CLI configurat (`aws configure`), `kubectl`, `helm` și Docker Desktop pornit.
 
+### Varianta rapidă: `up.sh` și `down.sh`
+
+După ce ai setat cheia API (pasul 1), toată pornirea și oprirea se face cu câte o comandă:
+
+```bash
+./scripts/up.sh      # terraform apply, kubeconfig, imagini în ECR, helm upgrade --install, adresa aplicației
+./scripts/down.sh    # helm uninstall, ștergerea PVC-urilor, terraform destroy, verificarea resturilor
+```
+
+Ambele scripturi transmit argumentele mai departe la Terraform, de exemplu `./scripts/up.sh -auto-approve`. Scripturile folosesc explicit contextul `pad-eks`, deci nu ating clusterul Minikube. Pașii 2–7 de mai jos descriu ce fac scripturile, pentru rulare manuală sau depanare.
+
 ### 1. Cheia API
 
 Generează cheia o singură dată și păstreaz-o în `~/.zshrc`, ca să rămână aceeași după fiecare repornire a infrastructurii:
@@ -436,7 +447,16 @@ Load Balancer-ul este public. Pentru a limita accesul la anumite IP-uri, adaugă
 
 ### 7. Oprirea infrastructurii
 
-Load Balancer-ul și volumele EBS sunt create de Kubernetes, nu de Terraform. Șterge-le înainte de `destroy`, altfel rămân facturate, iar Load Balancer-ul blochează ștergerea VPC-ului:
+`terraform destroy` șterge doar resursele create de Terraform:
+
+| Șters de `terraform destroy` | Creat de Kubernetes: **nu** este șters de Terraform |
+|---|---|
+| VPC, subnet-uri, NAT Gateway, Elastic IP | Network Load Balancer-ul gateway-ului (`Service` de tip `LoadBalancer`) |
+| Cluster EKS, noduri, add-on-uri, roluri IAM | Volumele EBS ale MongoDB și RabbitMQ (PVC-uri) |
+| Registrele ECR, inclusiv imaginile | |
+| Log group-ul CloudWatch, cheia KMS | |
+
+Resursele din coloana a doua trebuie șterse din Kubernetes **înainte** de `destroy`, cât timp clusterul există. Altfel rămân facturate, iar Load Balancer-ul blochează ștergerea VPC-ului și `destroy` se oprește cu eroare. `helm uninstall` nu șterge PVC-urile unui StatefulSet, de aceea se șterg separat:
 
 ```bash
 helm uninstall laborator -n laborator
@@ -445,4 +465,58 @@ kubectl get svc,pvc -n laborator    # așteaptă până nu mai rămâne nimic
 terraform -chdir=infra destroy
 ```
 
+Verificare după `destroy`: fiecare comandă trebuie să afișeze `[]`.
+
+```bash
+aws ec2 describe-volumes --region eu-central-1 \
+  --filters Name=status,Values=available --query 'Volumes[].VolumeId'
+aws elbv2 describe-load-balancers --region eu-central-1 \
+  --query 'LoadBalancers[].LoadBalancerName'
+aws eks list-clusters --region eu-central-1 --query 'clusters'
+```
+
+Dacă a rămas ceva, șterge-l din AWS Console (EC2 → Volumes, respectiv EC2 → Load Balancers). Dacă `destroy` s-a oprit din cauza Load Balancer-ului, șterge-l din consolă și rulează din nou `terraform -chdir=infra destroy`.
+
+Alte resurse care nu dispar imediat sau nu țin de Terraform:
+
+- Cheia KMS a clusterului intră în *pending deletion* și este ștearsă automat după perioada de așteptare.
+- Utilizatorul IAM și access key-urile folosite de AWS CLI sunt create manual și rămân.
+- Fișierele `infra/terraform.tfstate` și intrarea `pad-eks` din `~/.kube/config` rămân local; intrarea se actualizează la următorul `update-kubeconfig`.
+
+În Billing → Bills, costurile apar cu o întârziere de câteva ore; verifică a doua zi că nu mai apar costuri noi.
+
 La repornire, reiei pașii 2–5. Cheia API rămâne aceeași, din `~/.zshrc`.
+
+### 8. CI/CD cu GitHub Actions
+
+Workflow-ul `.github/workflows/ci-cd.yml` rulează la fiecare push (în afară de modificările care ating doar fișiere `.md`) și la pull request-urile către `main`:
+
+| Job | Când rulează | Ce face |
+|---|---|---|
+| **Unit tests** | mereu | `npm test` pentru `api` și `sync-service`, cu MongoDB, Redis și RabbitMQ înlocuite de obiecte în memorie |
+| **Helm lint + Terraform validate** | mereu | verifică chart-ul (valori Minikube și AWS) și configurația Terraform |
+| **Smoke test (kind)** | după primele două | pornește un cluster Kubernetes temporar pe runner, instalează chart-ul și rulează `scripts/smoke.sh` prin gateway |
+| **Deploy to EKS** | doar pe `main`, după smoke test | publică imaginile în ECR, rulează `helm upgrade --install` pe EKS și reia smoke test-ul pe Load Balancer |
+
+`scripts/smoke.sh` verifică `/healthz`, răspunsurile `401` fără cheie și `400` fără `X-Data-House`, apoi creează o carte pe `house-1`, așteaptă să apară pe `house-2` prin sincronizare, o șterge și verifică propagarea ștergerii. Îl poți rula și local:
+
+```bash
+./scripts/smoke.sh http://localhost:8080        # Minikube, cu port-forward
+./scripts/smoke.sh "$GW"                        # EKS
+```
+
+Testele unitare rulează local cu `npm install && npm test` în `api/` sau `sync-service/`.
+
+**Configurare inițială (o singură dată).** GitHub Actions se autentifică în AWS prin OIDC, cu credențiale temporare; nu se salvează access key-uri AWS în GitHub. Terraform creează rolul `pad-github-actions` și îi dă acces de administrator în cluster. Numele rolului este fix, deci ARN-ul rămâne același după fiecare `destroy` și `apply`.
+
+1. După `terraform apply`, afișează ARN-ul rolului:
+
+   ```bash
+   terraform -chdir=infra output -raw github_actions_role_arn
+   ```
+
+2. În GitHub → Settings → Secrets and variables → Actions:
+   - **Variables** → `AWS_ROLE_ARN` = ARN-ul de mai sus;
+   - **Secrets** → `LAB_API_KEY` = aceeași valoare ca `$LAB_API_KEY` din `~/.zshrc`. Dacă valorile diferă, fiecare deploy schimbă cheia gateway-ului.
+
+Deploy-ul este permis doar din branch-ul `main` al repo-ului configurat în `infra/variables.tf` (`github_repository`, `github_deploy_branch`). Când infrastructura este oprită, job-ul de deploy nu eșuează: afișează un avertisment și se oprește, iar testele rulează în continuare.

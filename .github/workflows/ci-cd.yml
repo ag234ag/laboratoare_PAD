@@ -1,0 +1,185 @@
+name: CI/CD
+
+on:
+  push:
+    branches: ["**"]
+    paths-ignore: ["**.md"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-cd-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  AWS_REGION: eu-central-1
+
+jobs:
+  unit-tests:
+    name: Unit tests (${{ matrix.service }})
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        service: [api, sync-service]
+    defaults:
+      run:
+        working-directory: ${{ matrix.service }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --no-audit --no-fund
+      - run: npm test
+
+  lint:
+    name: Helm lint + Terraform validate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Helm lint (Minikube and AWS values)
+        run: |
+          helm lint charts/laborator --set-string security.apiKey=ci
+          helm lint charts/laborator --set-string security.apiKey=ci -f charts/laborator/values-aws.yaml
+      - uses: hashicorp/setup-terraform@v3
+      - name: Terraform fmt + validate
+        working-directory: infra
+        run: |
+          terraform fmt -check -recursive
+          terraform init -backend=false -input=false
+          terraform validate
+
+  smoke-test:
+    name: Smoke test (kind)
+    needs: [unit-tests, lint]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Create kind cluster
+        uses: helm/kind-action@v1
+        with:
+          cluster_name: ci
+
+      - name: Build images and load them into kind
+        run: |
+          docker build -t pad-api:ci ./api
+          docker build -t pad-sync:ci ./sync-service
+          kind load docker-image pad-api:ci pad-sync:ci --name ci
+
+      - name: Install chart
+        run: |
+          key=$(openssl rand -hex 32)
+          echo "::add-mask::$key"
+          echo "API_KEY=$key" >> "$GITHUB_ENV"
+          helm upgrade --install laborator ./charts/laborator \
+            --namespace laborator --create-namespace \
+            --set-string api.image=pad-api:ci \
+            --set-string sync.image=pad-sync:ci \
+            --set-string security.apiKey="$key" \
+            --wait --timeout 10m
+
+      - name: Run smoke test through the gateway
+        run: |
+          kubectl port-forward -n laborator service/gateway 8080:80 >/tmp/port-forward.log 2>&1 &
+          for _ in $(seq 1 30); do curl -sf http://localhost:8080/healthz >/dev/null && break; sleep 2; done
+          ./scripts/smoke.sh http://localhost:8080
+
+      - name: Diagnostics
+        if: failure()
+        run: |
+          kubectl get pods,svc,pvc -n laborator -o wide
+          kubectl describe pods -n laborator | tail -100
+          for d in api-house-1 api-house-2 sync-service gateway; do
+            echo "--- $d"; kubectl logs -n laborator deployment/$d --tail=50 || true
+          done
+
+  deploy:
+    name: Deploy to EKS
+    needs: smoke-test
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # for OIDC
+    steps:
+      - uses: actions/checkout@v4
+
+      # When the infrastructure is down, the role or the cluster doesn't exist:
+      # the deploy is skipped with a warning instead of failing.
+      - name: Configure AWS credentials (OIDC)
+        id: aws
+        continue-on-error: true
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Skip notice
+        if: steps.aws.outcome != 'success'
+        run: echo "::warning::AWS login failed (AWS_ROLE_ARN not set or infrastructure down); deploy skipped."
+
+      - name: Find EKS cluster
+        id: target
+        if: steps.aws.outcome == 'success'
+        run: |
+          cluster=$(aws eks list-clusters --query 'clusters[0]' --output text)
+          if [ -z "$cluster" ] || [ "$cluster" = "None" ]; then
+            echo "::warning::No EKS cluster in $AWS_REGION; deploy skipped."
+            exit 0
+          fi
+          echo "cluster=$cluster" >> "$GITHUB_OUTPUT"
+
+      - name: Check API key secret
+        if: steps.target.outputs.cluster
+        env:
+          LAB_API_KEY: ${{ secrets.LAB_API_KEY }}
+        run: '[ -n "$LAB_API_KEY" ] || { echo "::error::Missing LAB_API_KEY secret"; exit 1; }'
+
+      - name: Login to ECR
+        id: ecr
+        if: steps.target.outputs.cluster
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build and push images
+        if: steps.target.outputs.cluster
+        env:
+          REGISTRY: ${{ steps.ecr.outputs.registry }}
+        run: |
+          tag=${GITHUB_SHA::7}
+          docker build -t "$REGISTRY/pad-api:$tag" ./api
+          docker build -t "$REGISTRY/pad-sync:$tag" ./sync-service
+          docker push "$REGISTRY/pad-api:$tag"
+          docker push "$REGISTRY/pad-sync:$tag"
+
+      - name: Helm upgrade --install
+        if: steps.target.outputs.cluster
+        env:
+          REGISTRY: ${{ steps.ecr.outputs.registry }}
+          CLUSTER: ${{ steps.target.outputs.cluster }}
+          LAB_API_KEY: ${{ secrets.LAB_API_KEY }}
+        run: |
+          tag=${GITHUB_SHA::7}
+          aws eks update-kubeconfig --name "$CLUSTER" --region "$AWS_REGION"
+          helm upgrade --install laborator ./charts/laborator \
+            --namespace laborator --create-namespace \
+            -f ./charts/laborator/values-aws.yaml \
+            --set-string api.image="$REGISTRY/pad-api:$tag" \
+            --set-string sync.image="$REGISTRY/pad-sync:$tag" \
+            --set-string security.apiKey="$LAB_API_KEY" \
+            --wait --timeout 10m
+
+      - name: Smoke test against the Load Balancer
+        if: steps.target.outputs.cluster
+        env:
+          API_KEY: ${{ secrets.LAB_API_KEY }}
+        run: |
+          host=""
+          for _ in $(seq 1 60); do
+            host=$(kubectl get svc gateway -n laborator -o jsonpath='{.status.loadBalancer.ingress[0].hostname}')
+            [ -n "$host" ] && break; sleep 5
+          done
+          for _ in $(seq 1 60); do curl -sf -m 5 "http://$host/healthz" >/dev/null && break; sleep 5; done
+          ./scripts/smoke.sh "http://$host"
+          echo "### Deployed: http://$host/docs/" >> "$GITHUB_STEP_SUMMARY"

@@ -1,6 +1,7 @@
 import amqp from 'amqplib';
-import { MongoClient, ObjectId } from 'mongodb';
+import { MongoClient } from 'mongodb';
 import { createClient } from 'redis';
+import { applyEvent } from './sync.js';
 
 const rabbitUrl = process.env.RABBITMQ_URL || 'amqp://guest:guest@localhost:5672';
 const queueName = process.env.SYNC_QUEUE || 'sync.events';
@@ -21,31 +22,6 @@ async function connectMongo(houseId) {
   const client = new MongoClient(mongoUri(houseId), { serverSelectionTimeoutMS: 5000 });
   await client.connect();
   clients.set(houseId, client.db('books').collection('books'));
-}
-
-function compareVersion(incoming, current) {
-  const incomingVersion = Number(incoming?._sync?.version || 0);
-  const currentVersion = Number(current?._sync?.version || 0);
-  if (incomingVersion !== currentVersion) return incomingVersion > currentVersion;
-  return String(incoming?._sync?.origin || '') > String(current?._sync?.origin || '');
-}
-
-async function applyEvent(event) {
-  const id = new ObjectId(event.document._id);
-  const incoming = { ...event.document, _id: id };
-  let winner = incoming;
-  for (const [houseId, collection] of clients) {
-    const current = await collection.findOne({ _id: id });
-    if (current && compareVersion(current, winner)) winner = current;
-  }
-
-  for (const [houseId, collection] of clients) {
-    const current = await collection.findOne({ _id: id });
-    if (!current || compareVersion(winner, current)) {
-      await collection.replaceOne({ _id: id }, winner, { upsert: true });
-    }
-    await redis.del(`${houseId}:books:${String(id)}`, `${houseId}:books:list`);
-  }
 }
 
 async function start() {
@@ -78,7 +54,7 @@ async function start() {
       await channel.consume(queueName, async (message) => {
         if (!message) return;
         try {
-          await applyEvent(JSON.parse(message.content.toString()));
+          await applyEvent(clients, redis, JSON.parse(message.content.toString()));
           channel.ack(message);
         } catch (error) {
           console.error('Could not synchronize event:', error);

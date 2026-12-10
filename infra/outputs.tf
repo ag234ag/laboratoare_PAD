@@ -30,3 +30,8 @@ output "ecr_registry" {
   description = "Registry-ul ECR (pentru docker login)"
   value       = split("/", aws_ecr_repository.app["pad-api"].repository_url)[0]
 }
+
+output "github_actions_role_arn" {
+  description = "Pune valoarea în variabila AWS_ROLE_ARN din GitHub (Settings → Secrets and variables → Actions)"
+  value       = aws_iam_role.github_actions.arn
+}
