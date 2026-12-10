@@ -1,12 +1,11 @@
 dataHouses:
   - id: house-1
-  - id: house-2
-  - id: house-3
+
 
 api:
   image: pad-api:0.1.0
   imagePullPolicy: IfNotPresent
-  replicas: 1
+  replicas: 3
 
 sync:
   image: pad-sync:0.1.0
