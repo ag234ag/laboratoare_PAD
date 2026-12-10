@@ -489,14 +489,14 @@ La repornire, reiei pașii 2–5. Cheia API rămâne aceeași, din `~/.zshrc`.
 
 ### 8. CI/CD cu GitHub Actions
 
-Workflow-ul `.github/workflows/ci-cd.yml` rulează la fiecare push (în afară de modificările care ating doar fișiere `.md`) și la pull request-urile către `main`:
+Workflow-ul `.github/workflows/ci-cd.yml` rulează la fiecare push (în afară de modificările care ating doar fișiere `.md`) și la pull request-urile către `lab4`:
 
 | Job | Când rulează | Ce face |
 |---|---|---|
 | **Unit tests** | mereu | `npm test` pentru `api` și `sync-service`, cu MongoDB, Redis și RabbitMQ înlocuite de obiecte în memorie |
 | **Helm lint + Terraform validate** | mereu | verifică chart-ul (valori Minikube și AWS) și configurația Terraform |
 | **Smoke test (kind)** | după primele două | pornește un cluster Kubernetes temporar pe runner, instalează chart-ul și rulează `scripts/smoke.sh` prin gateway |
-| **Deploy to EKS** | doar pe `main`, după smoke test | publică imaginile în ECR, rulează `helm upgrade --install` pe EKS și reia smoke test-ul pe Load Balancer |
+| **Deploy to EKS** | doar pe `lab4`, după smoke test | publică imaginile în ECR, rulează `helm upgrade --install` pe EKS și reia smoke test-ul pe Load Balancer |
 
 `scripts/smoke.sh` verifică `/healthz`, răspunsurile `401` fără cheie și `400` fără `X-Data-House`, apoi creează o carte pe `house-1`, așteaptă să apară pe `house-2` prin sincronizare, o șterge și verifică propagarea ștergerii. Îl poți rula și local:
 
@@ -519,4 +519,4 @@ Testele unitare rulează local cu `npm install && npm test` în `api/` sau `sync
    - **Variables** → `AWS_ROLE_ARN` = ARN-ul de mai sus;
    - **Secrets** → `LAB_API_KEY` = aceeași valoare ca `$LAB_API_KEY` din `~/.zshrc`. Dacă valorile diferă, fiecare deploy schimbă cheia gateway-ului.
 
-Deploy-ul este permis doar din branch-ul `main` al repo-ului configurat în `infra/variables.tf` (`github_repository`, `github_deploy_branch`). Când infrastructura este oprită, job-ul de deploy nu eșuează: afișează un avertisment și se oprește, iar testele rulează în continuare.
+Deploy-ul este permis doar din branch-ul `lab4` al repo-ului configurat în `infra/variables.tf` (`github_repository`, `github_deploy_branch`). Dacă schimbi branch-ul, modifică-l în ambele locuri: în `github_deploy_branch` (urmat de `terraform apply`) și în condiția `if:` a job-ului `deploy` din `ci-cd.yml`. Când infrastructura este oprită, job-ul de deploy nu eșuează: afișează un avertisment și se oprește, iar testele rulează în continuare.

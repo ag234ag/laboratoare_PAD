@@ -5,7 +5,7 @@ on:
     branches: ["**"]
     paths-ignore: ["**.md"]
   pull_request:
-    branches: [main]
+    branches: [lab4]
   workflow_dispatch:
 
 concurrency:
@@ -98,7 +98,7 @@ jobs:
   deploy:
     name: Deploy to EKS
     needs: smoke-test
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    if: github.ref == 'refs/heads/lab4' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     permissions:
       contents: read
