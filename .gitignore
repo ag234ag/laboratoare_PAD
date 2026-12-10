@@ -1,2 +1,6 @@
 values.local.yaml
 **/node_modules/
+mcp-server/.env
+mcp-server/.venv/
+**/__pycache__/
+.pytest_cache/
