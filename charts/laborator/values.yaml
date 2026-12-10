@@ -6,7 +6,7 @@ dataHouses:
 api:
   image: pad-api:0.1.0
   imagePullPolicy: IfNotPresent
-  replicas: 3
+  replicas: 1
 
 sync:
   image: pad-sync:0.1.0

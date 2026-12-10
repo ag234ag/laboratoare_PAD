@@ -169,6 +169,7 @@ jobs:
             --set-string api.image="$REGISTRY/pad-api:$tag" \
             --set-string sync.image="$REGISTRY/pad-sync:$tag" \
             --set-string security.apiKey="$LAB_API_KEY" \
+            --set api.replicas=3 \
             --wait --timeout 10m
 
       - name: Smoke test against the Load Balancer
