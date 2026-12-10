@@ -68,7 +68,10 @@ def build_server(client: BooksClient) -> FastMCP:
         house: str | None = None,
         priority: str | None = None,
     ) -> Any:
-        """Creeaza sau inlocuieste complet cartea cu ID-ul indicat (PUT).
+        """Creeaza sau inlocuieste cartea cu ID-ul indicat (PUT).
+
+        title si author se inlocuiesc; daca isbn lipseste, se pastreaza
+        ISBN-ul anterior al cartii.
 
         Args:
             book_id: ID de 24 de caractere hexazecimale.

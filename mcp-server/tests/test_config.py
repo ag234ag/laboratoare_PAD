@@ -34,6 +34,28 @@ def test_invalid_default_house_raises_config_error():
         load_settings(env={"LAB_API_KEY": "k", "DEFAULT_HOUSE": "house-9"})
 
 
+def test_url_with_path_is_rejected():
+    with pytest.raises(ConfigError, match="cale"):
+        load_settings(
+            env={"LAB_API_KEY": "k", "BOOKS_API_URL": "http://gateway.test/docs/"}
+        )
+
+
+@pytest.mark.parametrize(
+    "url", ["gateway.test", "ftp://gateway.test", "http://", "http://gateway.test:abc"]
+)
+def test_malformed_url_is_rejected(url):
+    with pytest.raises(ConfigError, match="BOOKS_API_URL"):
+        load_settings(env={"LAB_API_KEY": "k", "BOOKS_API_URL": url})
+
+
+def test_url_with_port_is_accepted():
+    settings = load_settings(
+        env={"LAB_API_KEY": "k", "BOOKS_API_URL": "http://localhost:8080"}
+    )
+    assert settings.base_url == "http://localhost:8080"
+
+
 def test_values_come_from_env_file(tmp_path):
     env_file = tmp_path / ".env"
     env_file.write_text("LAB_API_KEY=from-file\nDEFAULT_HOUSE=house-2\n", encoding="utf-8")

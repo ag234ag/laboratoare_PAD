@@ -44,6 +44,12 @@ async def test_exposes_six_tools_with_hints():
     assert tools["delete_book"].annotations.destructiveHint is True
 
 
+async def test_replace_book_description_states_isbn_is_kept():
+    async with Client(server_with(ok)) as client:
+        tools = {tool.name: tool for tool in await client.list_tools()}
+    assert "se pastreaza" in tools["replace_book"].description
+
+
 async def test_create_book_forwards_payload_and_returns_result():
     seen = {}
 

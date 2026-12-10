@@ -1,16 +1,24 @@
 import asyncio
 import json
+import os
 import time
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
 from fastmcp import Client
+from fastmcp.client.transports import PythonStdioTransport
 from fastmcp.exceptions import ToolError
 
 SERVER = Path(__file__).resolve().parent / "server.py"
+CONFIG_KEYS = ("LAB_API_KEY", "BOOKS_API_URL", "DEFAULT_HOUSE")
 SYNC_WAIT_SECONDS = 15
 SLOW_CALL_SECONDS = 2.0
 MISSING_ID = "0" * 24
+
+
+def server_env(environ: Mapping[str, str] = os.environ) -> dict[str, str]:
+    return {key: environ[key] for key in CONFIG_KEYS if key in environ}
 
 
 def payload(result: Any) -> Any:
@@ -52,7 +60,8 @@ async def read_after_sync(client: Client, book_id: str, house: str) -> Any:
 
 
 async def main() -> None:
-    async with Client(str(SERVER)) as client:
+    transport = PythonStdioTransport(str(SERVER), env=server_env())
+    async with Client(transport) as client:
         tools = await client.list_tools()
         print("tool-uri:", ", ".join(tool.name for tool in tools))
 

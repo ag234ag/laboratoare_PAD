@@ -2,6 +2,7 @@ import os
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from dotenv import dotenv_values
 
@@ -24,6 +25,23 @@ class Settings:
     timeout_seconds: float = 10.0
 
 
+def _check_base_url(url: str) -> str:
+    parts = urlsplit(url)
+    try:
+        parts.port
+    except ValueError as error:
+        raise ConfigError(f"BOOKS_API_URL are un port invalid: {url}") from error
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        raise ConfigError(
+            f"BOOKS_API_URL trebuie sa fie de forma http://host[:port]: {url}"
+        )
+    if parts.path or parts.query or parts.fragment:
+        raise ConfigError(
+            f"BOOKS_API_URL nu trebuie sa contina o cale (de exemplu /docs): {url}"
+        )
+    return url
+
+
 def load_settings(
     env: Mapping[str, str] | None = None, env_file: Path | None = None
 ) -> Settings:
@@ -38,7 +56,9 @@ def load_settings(
             "LAB_API_KEY lipseste: seteaz-o in mcp-server/.env sau in mediu"
         )
 
-    base_url = (source.get("BOOKS_API_URL") or DEFAULT_BASE_URL).strip().rstrip("/")
+    base_url = _check_base_url(
+        (source.get("BOOKS_API_URL") or DEFAULT_BASE_URL).strip().rstrip("/")
+    )
 
     try:
         default_house = check_house(

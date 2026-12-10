@@ -60,6 +60,7 @@ Reguli de validare, aplicate local, înainte de cerere:
 - `book_id` are exact 24 de caractere hexazecimale (format MongoDB).
 - `priority` este `high` sau `normal`.
 - `title` și `author` nu pot fi goale sau doar spații.
+- `replace_book` înlocuiește `title` și `author`; dacă `isbn` lipsește, API-ul păstrează ISBN-ul anterior al cărții.
 
 Adnotările (`readOnlyHint`, `idempotentHint`, `destructiveHint`) îi spun clientului MCP ce tool-uri sunt sigure. Un client poate cere confirmare doar pentru `delete_book`.
 
@@ -95,10 +96,12 @@ DEFAULT_HOUSE=house-1
 | Variabilă | Obligatoriu | Implicit | Descriere |
 |---|---|---|---|
 | `LAB_API_KEY` | da | - | trimisă ca `X-API-Key` |
-| `BOOKS_API_URL` | nu | gateway-ul din AWS | baza URL-ului, fără `/` la sfârșit |
+| `BOOKS_API_URL` | nu | gateway-ul din AWS | doar `http://host[:port]`, fără cale: nu pune `/docs/` (serverul refuză să pornească) |
 | `DEFAULT_HOUSE` | nu | `house-1` | house-ul folosit când un apel nu specifică `house` |
 
 De unde vine cheia: este valoarea dată la instalarea chart-ului Helm (`--set-string security.apiKey=...`). În pipeline-ul CI/CD ajunge din secretul GitHub Actions `LAB_API_KEY`. Dacă lipsește la pornire, serverul se oprește cu `Configurare invalida: LAB_API_KEY lipseste ...`, fără stack trace.
+
+Variabilele din mediul shell-ului au prioritate peste `.env`. `demo.py` transmite serverului `LAB_API_KEY`, `BOOKS_API_URL` și `DEFAULT_HOUSE` din mediu, deci merge și cu cheia ținută doar în shell.
 
 Secretul nu se pune în cod, în loguri sau în git. `mcp-server/.env` este în `.gitignore`.
 
@@ -153,6 +156,7 @@ Scrierile nu se reîncearcă automat: `POST` nu e idempotent și o a doua încer
 ## 9. Depanare
 
 - **`Configurare invalida: LAB_API_KEY lipseste`**: creează `mcp-server/.env` (secțiunea 5). Verifică numele fișierului: Notepad poate salva `.env.txt`.
+- **`Configurare invalida: BOOKS_API_URL ...`**: URL-ul trebuie să fie doar `http://host[:port]`. URL-ul Swagger (`.../docs/`) nu e baza API-ului: scoate `/docs/`.
 - **`API key lipsa sau invalida`**: cheia din `.env` nu e cea instalată pe cluster. Dacă ai redeployat cu altă cheie, actualizează `.env`.
 - **`Cartea nu exista in house-2` imediat după creare în house-1**: sincronizarea trece prin RabbitMQ și e asincronă. Reîncearcă după o secundă; `demo.py` face asta singur.
 - **Tool-urile nu apar în Claude Code**: rulează `/mcp` sau pornește o sesiune nouă; verifică cu `claude mcp list` că `books-api` e conectat.
@@ -162,7 +166,7 @@ Scrierile nu se reîncearcă automat: `POST` nu e idempotent și o a doua încer
 
 | Atribut | Țintă | Dovadă |
 |---|---|---|
-| Adecvare funcțională | toate cele 6 operații funcționează | 64 de teste automate; `demo.py` pe cloud |
+| Adecvare funcțională | toate cele 6 operații funcționează | 73 de teste automate; `demo.py` pe cloud |
 | Eficiența performanței | apel de tool sub 2 s | `demo.py` afișează durata fiecărui apel (0,06-0,30 s într-o rulare) |
 | Compatibilitate | contractul din `/openapi.json`; versiune fixată | `fastmcp>=2.14,<3`; forme de răspuns observate pe gateway |
 | Capacitate de interacțiune | erori care spun ce s-a întâmplat | tabelul din secțiunea 8, testat |
