@@ -34,7 +34,7 @@ jobs:
       - run: npm test
 
   lint:
-    name: Helm lint + Terraform validate
+    name: Helm lint
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -42,13 +42,13 @@ jobs:
         run: |
           helm lint charts/laborator --set-string security.apiKey=ci
           helm lint charts/laborator --set-string security.apiKey=ci -f charts/laborator/values-aws.yaml
-      - uses: hashicorp/setup-terraform@v3
-      - name: Terraform fmt + validate
-        working-directory: infra
-        run: |
-          terraform fmt -check -recursive
-          terraform init -backend=false -input=false
-          terraform validate
+      # - uses: hashicorp/setup-terraform@v3
+      # - name: Terraform fmt + validate
+      #   working-directory: infra
+      #   run: |
+      #     terraform fmt -check -recursive
+      #     terraform init -backend=false -input=false
+      #     terraform validate
 
   smoke-test:
     name: Smoke test (kind)

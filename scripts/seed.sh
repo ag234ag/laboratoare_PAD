@@ -1,7 +1,7 @@
 #!/usr/bin/env sh
 set -eu
 
-gateway_url=${1:-http://localhost:8080}
+gateway_url=${1:-http://ab708d2c2062d4f9691a266315ec16e2-5bf07ed2ad6919a6.elb.eu-central-1.amazonaws.com/}
 api_key=${API_KEY:-${LAB_API_KEY:-}}
 house_id=${DATA_HOUSE_ID:-house-1}
 gateway_url=${gateway_url%/}
