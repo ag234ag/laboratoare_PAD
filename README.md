@@ -522,3 +522,35 @@ Testele unitare rulează local cu `npm install && npm test` în `api/` sau `sync
 Deploy-ul este permis doar din branch-ul `lab4` al repo-ului configurat în `infra/variables.tf` (`github_repository`, `github_deploy_branch`). Dacă schimbi branch-ul, modifică-l în ambele locuri: în `github_deploy_branch` (urmat de `terraform apply`) și în condiția `if:` a job-ului `deploy` din `ci-cd.yml`. Când infrastructura este oprită, job-ul de deploy nu eșuează: afișează un avertisment și se oprește, iar testele rulează în continuare.
 
 Repo-ul folosește *subject-ul OIDC imutabil* al GitHub, în care owner-ul și repo-ul apar cu ID-uri numerice (`repo:ag234ag@188688219/laboratoare_PAD@1381365833:ref:refs/heads/lab4`). Rolul acceptă atât acest format, cât și pe cel clasic. Dacă folosești alt repo, actualizează `github_oidc_subject_prefix` în `infra/variables.tf` cu valoarea `sub_claim_prefix` afișată de `curl -s https://api.github.com/repos/OWNER/REPO/actions/oidc/customization/sub`, apoi rulează `terraform apply`. Altfel, deploy-ul se oprește cu `Not authorized to perform sts:AssumeRoleWithWebIdentity`.
+
+## Lab 4: Server MCP pentru Books API
+
+Folderul [`mcp-server/`](mcp-server/) conține un server MCP (FastMCP 2.x, Python, transport stdio) care expune Books API-ul din cloud ca 6 tool-uri: `list_books`, `get_book`, `create_book`, `replace_book`, `update_book`, `delete_book`. Fiecare tool primește `house` (`house-1` sau `house-2`), iar scrierile primesc și `priority` (`high` sau `normal`). Documentația completă (arhitectură, pașii de creare, configurare, erori, depanare) este în [`mcp-server/README.md`](mcp-server/README.md).
+
+```mermaid
+flowchart LR
+    M[Claude / client MCP] <-->|stdio| S[server.py<br/>FastMCP]
+    S --> C[books_client.py]
+    C -->|X-API-Key, X-Data-House| G[Gateway Nginx, AWS]
+    G --> H1[house-1]
+    G --> H2[house-2]
+```
+
+Pornire rapidă, din `mcp-server/`:
+
+```powershell
+Copy-Item .env.example .env   # apoi completează LAB_API_KEY
+uv sync
+uv run pytest -v
+uv run python demo.py
+```
+
+`LAB_API_KEY` este aceeași cheie ca la instalarea chart-ului Helm (secțiunea 2) sau ca secretul GitHub Actions din secțiunea CI/CD. Fișierul `.env` nu intră în Git.
+
+Înregistrare în Claude Code (adaptează căile):
+
+```powershell
+claude mcp add books-api --scope local -- uv run --project <cale>\mcp-server python <cale>\mcp-server\server.py
+```
+
+`demo.py` pornește serverul ca subproces stdio și apelează tool-urile pe cloud: creează o carte în `house-1`, o citește din `house-2` (sincronizarea RabbitMQ), o modifică, o șterge și arată eroarea pentru un ID inexistent.
