@@ -340,3 +340,109 @@ Apoi apelează `http://localhost:3001/books`. Nu ai nevoie de `X-API-Key` sau `X
 - Kubernetes Secret și valorile release-ului Helm trebuie protejate prin RBAC; Secret-urile Kubernetes nu sunt un manager de secrete.
 - Baza este câte o instanță MongoDB standalone per house. Nu există failover nativ MongoDB Replica Set.
 - `helm uninstall laborator -n laborator` elimină release-ul, dar PVC-urile pot rămâne; ștergerea lor elimină datele persistente.
+
+## Lab 4: Rulare pe AWS EKS
+
+Infrastructura din `infra/` (Terraform) creează un VPC, un cluster EKS cu 2 noduri `c7i-flex.large` și registrele ECR `pad-api` și `pad-sync`. Gateway-ul Nginx este expus printr-un Network Load Balancer public, creat de Kubernetes din `charts/laborator/values-aws.yaml`.
+
+Ai nevoie de `terraform`, AWS CLI configurat (`aws configure`), `kubectl`, `helm` și Docker Desktop pornit.
+
+### 1. Cheia API
+
+Generează cheia o singură dată și păstreaz-o în `~/.zshrc`, ca să rămână aceeași după fiecare repornire a infrastructurii:
+
+```bash
+echo "export LAB_API_KEY='$(openssl rand -hex 32)'" >> ~/.zshrc
+source ~/.zshrc
+echo ${#LAB_API_KEY}   # trebuie să afișeze 64
+```
+
+Pentru o singură sesiune de terminal ajunge `export LAB_API_KEY='valoarea-generata'`.
+
+### 2. Crearea infrastructurii
+
+```bash
+terraform -chdir=infra init
+terraform -chdir=infra apply
+```
+
+Crearea clusterului durează aproximativ 15 minute.
+
+### 3. Configurarea kubectl (kubeconfig)
+
+Numele clusterului conține un sufix aleator, deci după fiecare `destroy` și `apply` clusterul are alt nume. Cu `--alias`, contextul din `~/.kube/config` rămâne mereu `pad-eks`, iar comanda suprascrie intrarea veche:
+
+```bash
+aws eks update-kubeconfig \
+  --region "$(terraform -chdir=infra output -raw region)" \
+  --name "$(terraform -chdir=infra output -raw cluster_name)" \
+  --alias pad-eks
+
+kubectl config use-context pad-eks
+kubectl get nodes   # 2 noduri Ready
+```
+
+Revenirea la Minikube se face cu `kubectl config use-context minikube`. Contextele existente se văd cu `kubectl config get-contexts`; o intrare rămasă de la un cluster șters se elimină cu `kubectl config delete-context <nume>`.
+
+### 4. Construirea și publicarea imaginilor în ECR
+
+Registrele ECR sunt șterse la `terraform destroy`, deci imaginile se publică din nou după fiecare `apply`. Imaginile se construiesc pentru `linux/amd64`, arhitectura nodurilor EKS; fără `--platform`, un Mac cu Apple Silicon produce imagini ARM, iar podurile pornesc cu `exec format error`.
+
+```bash
+export REGISTRY=$(terraform -chdir=infra output -raw ecr_registry)
+export TAG=$(git rev-parse --short HEAD)
+
+aws ecr get-login-password --region eu-central-1 \
+  | docker login --username AWS --password-stdin "$REGISTRY"
+
+docker buildx build --platform linux/amd64 -t "$REGISTRY/pad-api:$TAG"  --push ./api
+docker buildx build --platform linux/amd64 -t "$REGISTRY/pad-sync:$TAG" --push ./sync-service
+```
+
+Rulează pașii 4 și 5 în același terminal: dacă `REGISTRY` sau `TAG` sunt goale, imaginea devine `/pad-api:` și podurile ajung în `InvalidImageName`. Folosește un tag nou pentru fiecare build; chart-ul folosește `IfNotPresent`, deci același tag nu forțează descărcarea imaginii noi.
+
+### 5. Instalarea aplicației cu Helm
+
+`helm upgrade --install` instalează release-ul dacă nu există și îl actualizează dacă există, deci aceeași comandă merge și la prima instalare, și la actualizări:
+
+```bash
+helm upgrade --install laborator ./charts/laborator \
+  --namespace laborator --create-namespace \
+  -f ./charts/laborator/values-aws.yaml \
+  --set-string api.image="$REGISTRY/pad-api:$TAG" \
+  --set-string sync.image="$REGISTRY/pad-sync:$TAG" \
+  --set-string security.apiKey="$LAB_API_KEY"
+
+kubectl get pods -n laborator -w
+```
+
+`values-aws.yaml` face gateway-ul `LoadBalancer` și creează StorageClass-ul implicit `gp3`, fără de care PVC-urile MongoDB și RabbitMQ rămân `Pending`. În comenzile cu `\`, backslash-ul trebuie să fie ultimul caracter de pe linie; un spațiu după el întrerupe comanda.
+
+### 6. Accesarea aplicației
+
+```bash
+export GW=http://$(kubectl get svc gateway -n laborator \
+  -o jsonpath='{.status.loadBalancer.ingress[0].hostname}')
+echo "$GW/docs/"
+
+curl "$GW/healthz"
+curl -i "$GW/books" -H "X-API-Key: $LAB_API_KEY" -H "X-Data-House: house-1"
+./scripts/seed.sh "$GW"
+```
+
+După ce apare adresa, Load Balancer-ul poate avea nevoie de 1–3 minute până răspunde. Adresa este doar HTTP: dacă browserul trece automat pe `https://`, pagina se încarcă la nesfârșit. Swagger se deschide fără cheie; cheia se introduce doar la apelarea endpoint-urilor.
+
+Load Balancer-ul este public. Pentru a limita accesul la anumite IP-uri, adaugă `--set 'gateway.loadBalancerSourceRanges={1.2.3.4/32}'` la `helm upgrade`.
+
+### 7. Oprirea infrastructurii
+
+Load Balancer-ul și volumele EBS sunt create de Kubernetes, nu de Terraform. Șterge-le înainte de `destroy`, altfel rămân facturate, iar Load Balancer-ul blochează ștergerea VPC-ului:
+
+```bash
+helm uninstall laborator -n laborator
+kubectl delete pvc --all -n laborator
+kubectl get svc,pvc -n laborator    # așteaptă până nu mai rămâne nimic
+terraform -chdir=infra destroy
+```
+
+La repornire, reiei pașii 2–5. Cheia API rămâne aceeași, din `~/.zshrc`.

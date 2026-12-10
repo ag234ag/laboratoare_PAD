@@ -16,6 +16,9 @@ data:
     include /etc/nginx/credentials/api-key-map.conf;
     server {
       listen 8080;
+      # Redirect-uri relative: altfel Nginx adaugă portul intern (:8080) în Location,
+      # port pe care Load Balancer-ul / port-forward-ul nu îl expun.
+      absolute_redirect off;
       location = /healthz {
         access_log off;
         return 200 "ok\n";
@@ -99,8 +102,16 @@ metadata:
   name: gateway
   labels:
     {{- include "laborator.labels" . | nindent 4 }}
+  {{- with .Values.gateway.serviceAnnotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
 spec:
-  type: NodePort
+  type: {{ .Values.gateway.serviceType }}
+  {{- if and (eq .Values.gateway.serviceType "LoadBalancer") .Values.gateway.loadBalancerSourceRanges }}
+  loadBalancerSourceRanges:
+    {{- toYaml .Values.gateway.loadBalancerSourceRanges | nindent 4 }}
+  {{- end }}
   selector:
     app.kubernetes.io/instance: {{ .Release.Name }}
     app.kubernetes.io/component: gateway
@@ -108,4 +119,6 @@ spec:
     - name: http
       port: 80
       targetPort: http
+      {{- if eq .Values.gateway.serviceType "NodePort" }}
       nodePort: {{ .Values.gateway.nodePort }}
+      {{- end }}

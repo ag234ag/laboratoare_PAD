@@ -15,7 +15,18 @@ sync:
 gateway:
   image: nginx:1.27-alpine
   replicas: 1
+  # NodePort pentru Minikube; LoadBalancer în cloud (vezi values-aws.yaml).
+  serviceType: NodePort
   nodePort: 30080
+  serviceAnnotations: {}
+  # Doar pentru LoadBalancer: restrânge accesul la anumite IP-uri (ex. ["1.2.3.4/32"]).
+  loadBalancerSourceRanges: []
+
+# Pe EKS nu există un StorageClass implicit; values-aws.yaml îl activează.
+storageClass:
+  create: false
+  name: gp3
+  default: true
 
 mongodb:
   image: mongo:7.0

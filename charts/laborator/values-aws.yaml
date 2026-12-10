@@ -1,0 +1,12 @@
+# Suprascrieri pentru EKS. Se folosește împreună cu values.yaml:
+#   helm upgrade --install laborator ./charts/laborator -f ./charts/laborator/values-aws.yaml ...
+gateway:
+  serviceType: LoadBalancer
+  serviceAnnotations:
+    # Controller-ul AWS din EKS creează un Network Load Balancer public
+    # în subnet-urile marcate cu kubernetes.io/role/elb.
+    service.beta.kubernetes.io/aws-load-balancer-type: nlb
+
+# EKS nu mai are un StorageClass implicit; fără el, PVC-urile Mongo și RabbitMQ rămân Pending.
+storageClass:
+  create: true
