@@ -22,10 +22,15 @@ data "aws_iam_policy_document" "github_assume_role" {
     }
 
     # Doar workflow-urile rulate din branch-ul de deploy al acestui repo.
+    # Repo-ul folosește subject-ul OIDC imutabil (cu ID-uri numerice); formatul clasic
+    # rămâne acceptat pentru cazul în care opțiunea este dezactivată.
     condition {
       test     = "StringEquals"
       variable = "token.actions.githubusercontent.com:sub"
-      values   = ["repo:${var.github_repository}:ref:refs/heads/${var.github_deploy_branch}"]
+      values = [
+        "${var.github_oidc_subject_prefix}:ref:refs/heads/${var.github_deploy_branch}",
+        "repo:${var.github_repository}:ref:refs/heads/${var.github_deploy_branch}",
+      ]
     }
   }
 }
