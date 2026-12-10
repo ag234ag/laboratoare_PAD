@@ -1,5 +1,6 @@
 dataHouses:
   - id: house-1
+  - id: house-2
 
 
 api:
